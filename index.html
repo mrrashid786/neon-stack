@@ -1,0 +1,498 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Neon Stack</title>
+    <!-- Poki SDK -->
+    <script src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-user-select: none;
+            touch-action: manipulation;
+        }
+        body {
+            background: #070710;
+            color: #fff;
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            width: 100vw;
+        }
+        canvas {
+            display: block;
+            box-shadow: 0 0 40px rgba(0, 243, 255, 0.15);
+            background: radial-gradient(circle at center, #111328 0%, #06060e 100%);
+        }
+        #ui {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+        }
+        #score-board {
+            margin-top: 6vh;
+            text-align: center;
+        }
+        #score {
+            font-size: 4.5rem;
+            font-weight: 800;
+            letter-spacing: 2px;
+            text-shadow: 0 0 20px rgba(255, 255, 255, 0.5);
+        }
+        #combo-text {
+            font-size: 1.2rem;
+            font-weight: 700;
+            color: #00f3ff;
+            text-shadow: 0 0 10px #00f3ff;
+            height: 24px;
+            margin-top: 4px;
+            transition: transform 0.15s ease;
+        }
+        #overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(6, 6, 14, 0.72);
+            backdrop-filter: blur(4px);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            pointer-events: auto;
+            transition: opacity 0.25s ease;
+            text-align: center;
+            padding: 20px;
+        }
+        #overlay.hidden {
+            opacity: 0;
+            pointer-events: none;
+        }
+        h1 {
+            font-size: 3.4rem;
+            font-weight: 900;
+            letter-spacing: 4px;
+            margin-bottom: 10px;
+            background: linear-gradient(90deg, #00f3ff, #ff007f);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            filter: drop-shadow(0 0 15px rgba(0, 243, 255, 0.4));
+        }
+        p.subtitle {
+            font-size: 1.15rem;
+            color: #b8c0e0;
+            margin-bottom: 30px;
+            max-width: 320px;
+            line-height: 1.5;
+        }
+        #best-display {
+            font-size: 1.1rem;
+            color: #ffd700;
+            margin-bottom: 25px;
+            font-weight: 600;
+            letter-spacing: 1px;
+        }
+        button#play-btn {
+            background: linear-gradient(135deg, #00f3ff, #0077ff);
+            border: none;
+            padding: 16px 46px;
+            font-size: 1.3rem;
+            font-weight: 800;
+            color: #050510;
+            border-radius: 50px;
+            cursor: pointer;
+            letter-spacing: 2px;
+            box-shadow: 0 0 25px rgba(0, 243, 255, 0.6);
+            transition: transform 0.15s ease, box-shadow 0.15s ease;
+        }
+        button#play-btn:hover {
+            transform: scale(1.06);
+            box-shadow: 0 0 35px rgba(0, 243, 255, 0.9);
+        }
+        button#play-btn:active {
+            transform: scale(0.96);
+        }
+    </style>
+</head>
+<body>
+
+    <canvas id="gameCanvas"></canvas>
+
+    <div id="ui">
+        <div id="score-board">
+            <div id="score">0</div>
+            <div id="combo-text"></div>
+        </div>
+    </div>
+
+    <div id="overlay">
+        <h1 id="title-text">NEON STACK</h1>
+        <p class="subtitle" id="sub-text">Tap, Click, or Press SPACE to stack the neon blocks as high as you can!</p>
+        <div id="best-display">BEST: 0</div>
+        <button id="play-btn">PLAY</button>
+    </div>
+
+    <script>
+        let pokiReady = false;
+        if (typeof PokiSDK !== 'undefined') {
+            PokiSDK.init().then(() => {
+                pokiReady = true;
+                PokiSDK.gameLoadingFinished();
+            }).catch(() => {
+                pokiReady = false;
+            });
+        }
+
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        let audioCtx;
+
+        function playTone(freq, type = 'sine', duration = 0.15, vol = 0.15) {
+            if (!audioCtx) audioCtx = new AudioCtx();
+            if (audioCtx.state === 'suspended') audioCtx.resume();
+            const osc = audioCtx.createOscillator();
+            const gain = audioCtx.createGain();
+            osc.type = type;
+            osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+            gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + duration);
+            osc.connect(gain);
+            gain.connect(audioCtx.destination);
+            osc.start();
+            osc.stop(audioCtx.currentTime + duration);
+        }
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreEl = document.getElementById('score');
+        const comboEl = document.getElementById('combo-text');
+        const overlay = document.getElementById('overlay');
+        const titleText = document.getElementById('title-text');
+        const subText = document.getElementById('sub-text');
+        const bestDisplay = document.getElementById('best-display');
+        const playBtn = document.getElementById('play-btn');
+
+        let W, H;
+        function resize() {
+            W = canvas.width = Math.min(window.innerWidth, 520);
+            H = canvas.height = window.innerHeight;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        const BLOCK_HEIGHT = 28;
+        const INITIAL_WIDTH = 220;
+        const PERFECT_TOLERANCE = 6;
+
+        let stack = [];
+        let debris = [];
+        let particles = [];
+        let currentBlock = null;
+        let score = 0;
+        let bestScore = parseInt(localStorage.getItem('neonStackBest')) || 0;
+        let combo = 0;
+        let gameState = 'MENU';
+        let cameraY = 0;
+        let targetCameraY = 0;
+        let baseHue = 185;
+
+        bestDisplay.textContent = `BEST: ${bestScore}`;
+
+        function getNeonColor(index) {
+            const hue = (baseHue + index * 11) % 360;
+            return `hsl(${hue}, 100%, 55%)`;
+        }
+
+        function spawnParticles(x, y, w, color, count = 18) {
+            for (let i = 0; i < count; i++) {
+                particles.push({
+                    x: x + Math.random() * w,
+                    y: y,
+                    vx: (Math.random() - 0.5) * 6,
+                    vy: (Math.random() - 1) * 5,
+                    size: Math.random() * 4 + 2,
+                    alpha: 1,
+                    color: color
+                });
+            }
+        }
+
+        function initGame() {
+            stack = [];
+            debris = [];
+            particles = [];
+            score = 0;
+            combo = 0;
+            cameraY = 0;
+            targetCameraY = 0;
+            baseHue = Math.floor(Math.random() * 360);
+            scoreEl.textContent = '0';
+            comboEl.textContent = '';
+
+            const startY = H - 140;
+            stack.push({
+                x: (W - INITIAL_WIDTH) / 2,
+                y: startY,
+                w: INITIAL_WIDTH,
+                color: getNeonColor(0)
+            });
+
+            spawnNextBlock();
+            gameState = 'PLAYING';
+            overlay.classList.add('hidden');
+
+            if (pokiReady) {
+                PokiSDK.gameplayStart();
+            }
+        }
+
+        function spawnNextBlock() {
+            const prev = stack[stack.length - 1];
+            const index = stack.length;
+            const dir = index % 2 === 0 ? 1 : -1;
+            const speed = Math.min(3.2 + index * 0.14, 9.5);
+
+            currentBlock = {
+                x: dir === 1 ? -prev.w : W,
+                y: prev.y - BLOCK_HEIGHT,
+                w: prev.w,
+                dir: dir,
+                speed: speed,
+                color: getNeonColor(index)
+            };
+
+            if (stack.length > 6) {
+                targetCameraY = (stack.length - 6) * BLOCK_HEIGHT;
+            }
+        }
+
+        function placeBlock() {
+            if (gameState !== 'PLAYING' || !currentBlock) return;
+
+            const prev = stack[stack.length - 1];
+            const diff = currentBlock.x - prev.x;
+            const absDiff = Math.abs(diff);
+
+            if (absDiff >= prev.w) {
+                debris.push({
+                    x: currentBlock.x,
+                    y: currentBlock.y,
+                    w: currentBlock.w,
+                    vy: 0,
+                    vx: currentBlock.dir * 2,
+                    color: currentBlock.color
+                });
+                endGame();
+                return;
+            }
+
+            if (absDiff <= PERFECT_TOLERANCE) {
+                combo++;
+                let newW = prev.w;
+                let newX = prev.x;
+
+                if (combo >= 4 && newW < INITIAL_WIDTH) {
+                    newW = Math.min(INITIAL_WIDTH, newW + 14);
+                    newX = Math.max(10, Math.min(W - newW - 10, prev.x - 7));
+                }
+
+                stack.push({
+                    x: newX,
+                    y: currentBlock.y,
+                    w: newW,
+                    color: currentBlock.color
+                });
+
+                spawnParticles(newX, currentBlock.y, newW, '#ffffff', 24);
+                playTone(300 + combo * 45, 'triangle', 0.2, 0.2);
+
+                comboEl.textContent = combo > 1 ? `PERFECT x${combo}!` : 'PERFECT!';
+                comboEl.style.transform = 'scale(1.25)';
+                setTimeout(() => comboEl.style.transform = 'scale(1)', 150);
+            } else {
+                combo = 0;
+                comboEl.textContent = '';
+
+                const overlapW = prev.w - absDiff;
+                const overlapX = diff > 0 ? currentBlock.x : prev.x;
+                const cutW = absDiff;
+                const cutX = diff > 0 ? overlapX + overlapW : currentBlock.x;
+
+                stack.push({
+                    x: overlapX,
+                    y: currentBlock.y,
+                    w: overlapW,
+                    color: currentBlock.color
+                });
+
+                debris.push({
+                    x: cutX,
+                    y: currentBlock.y,
+                    w: cutW,
+                    vy: 0,
+                    vx: diff > 0 ? 1.8 : -1.8,
+                    color: currentBlock.color
+                });
+
+                spawnParticles(overlapX, currentBlock.y, overlapW, currentBlock.color, 10);
+                playTone(220, 'sine', 0.12, 0.15);
+            }
+
+            score++;
+            scoreEl.textContent = score;
+            spawnNextBlock();
+        }
+
+        function endGame() {
+            gameState = 'GAMEOVER';
+            currentBlock = null;
+            playTone(110, 'sawtooth', 0.4, 0.2);
+
+            if (score > bestScore) {
+                bestScore = score;
+                localStorage.setItem('neonStackBest', bestScore);
+            }
+
+            if (pokiReady) {
+                PokiSDK.gameplayStop();
+            }
+
+            setTimeout(() => {
+                titleText.textContent = 'GAME OVER';
+                subText.textContent = `You stacked ${score} neon blocks!`;
+                bestDisplay.textContent = `BEST: ${bestScore}`;
+                playBtn.textContent = 'PLAY AGAIN';
+                overlay.classList.remove('hidden');
+            }, 600);
+        }
+
+        function handleAction(e) {
+            if (e.target === playBtn) return;
+            if (gameState === 'PLAYING') {
+                e.preventDefault();
+                placeBlock();
+            }
+        }
+
+        window.addEventListener('mousedown', handleAction);
+        window.addEventListener('touchstart', handleAction, { passive: false });
+        window.addEventListener('keydown', (e) => {
+            if (e.code === 'Space' || e.code === 'ArrowDown' || e.code === 'Enter') {
+                if (gameState === 'PLAYING') {
+                    e.preventDefault();
+                    placeBlock();
+                } else if (!overlay.classList.contains('hidden')) {
+                    startWithPokiAd();
+                }
+            }
+        });
+
+        function startWithPokiAd() {
+            if (pokiReady && gameState === 'GAMEOVER') {
+                PokiSDK.commercialBreak().then(() => {
+                    initGame();
+                });
+            } else {
+                initGame();
+            }
+        }
+
+        playBtn.addEventListener('click', startWithPokiAd);
+
+        function update() {
+            cameraY += (targetCameraY - cameraY) * 0.1;
+
+            if (gameState === 'PLAYING' && currentBlock) {
+                currentBlock.x += currentBlock.speed * currentBlock.dir;
+                if (currentBlock.x + currentBlock.w > W) {
+                    currentBlock.x = W - currentBlock.w;
+                    currentBlock.dir = -1;
+                } else if (currentBlock.x < 0) {
+                    currentBlock.x = 0;
+                    currentBlock.dir = 1;
+                }
+            }
+
+            for (let i = debris.length - 1; i >= 0; i--) {
+                const d = debris[i];
+                d.vy += 0.55;
+                d.y += d.vy;
+                d.x += d.vx;
+                if (d.y - cameraY > H + 100) debris.splice(i, 1);
+            }
+
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                p.x += p.vx;
+                p.y += p.vy;
+                p.alpha -= 0.03;
+                if (p.alpha <= 0) particles.splice(i, 1);
+            }
+        }
+
+        function drawBlock(b) {
+            const drawY = b.y + cameraY;
+            if (drawY > H + 50 || drawY + BLOCK_HEIGHT < -50) return;
+
+            ctx.save();
+            ctx.shadowColor = b.color;
+            ctx.shadowBlur = 16;
+            ctx.fillStyle = b.color;
+            ctx.fillRect(b.x, drawY, b.w, BLOCK_HEIGHT - 2);
+
+            ctx.fillStyle = 'rgba(255, 255, 255, 0.35)';
+            ctx.fillRect(b.x + 3, drawY + 3, Math.max(0, b.w - 6), 5);
+            ctx.restore();
+        }
+
+        function draw() {
+            ctx.clearRect(0, 0, W, H);
+
+            ctx.strokeStyle = 'rgba(0, 243, 255, 0.05)';
+            ctx.lineWidth = 1;
+            const gridOffset = cameraY % 40;
+            for (let y = gridOffset; y < H; y += 40) {
+                ctx.beginPath();
+                ctx.moveTo(0, y);
+                ctx.lineTo(W, y);
+                ctx.stroke();
+            }
+
+            stack.forEach(drawBlock);
+            if (currentBlock) drawBlock(currentBlock);
+            debris.forEach(drawBlock);
+
+            particles.forEach(p => {
+                ctx.save();
+                ctx.globalAlpha = p.alpha;
+                ctx.fillStyle = p.color;
+                ctx.shadowColor = p.color;
+                ctx.shadowBlur = 10;
+                ctx.fillRect(p.x, p.y + cameraY, p.size, p.size);
+                ctx.restore();
+            });
+        }
+
+        function loop() {
+            update();
+            draw();
+            requestAnimationFrame(loop);
+        }
+
+        loop();
+    </script>
+</body>
+</html>
